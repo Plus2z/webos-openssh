@@ -55,6 +55,10 @@ class FeedHTTPRequestHandler(http.server.SimpleHTTPRequestHandler):
         self.send_error(403, "Forbidden")
         return None
 
+    def address_string(self) -> str:
+        # Avoid slow reverse DNS lookups in HTTP logging (notably on macOS).
+        return self.client_address[0]
+
 
 def detect_lan_ip() -> str:
     """Best-effort cross-platform LAN IP detection without external tools."""

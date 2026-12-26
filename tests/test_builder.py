@@ -92,14 +92,30 @@ def _make_synthetic_upstream_dir(dest_dir: str) -> None:
             )
 
 
+def _gnu_ar_bin():
+    """Return path to GNU ar if available (BSD ar on macOS lacks GNU // long-name support)."""
+    for candidate in ("gar", "ar"):
+        path = shutil.which(candidate)
+        if not path:
+            continue
+        try:
+            proc = subprocess.run([path, "--version"], capture_output=True, text=True, timeout=5)
+        except OSError:
+            continue
+        if proc.returncode == 0 and "GNU" in (proc.stdout + proc.stderr):
+            return path
+    return None
+
+
 def _inspect_built_ipk(ipk_path: str) -> dict:
     with tempfile.TemporaryDirectory() as tmp:
         members = build.extract_ar_members(ipk_path, tmp)
         expected = {"debian-binary", "control.tar.gz", "data.tar.gz", "pmPostInstall.script", "pmPreRemove.script"}
         assert expected.issubset(members.keys()), f"Missing ar members: {expected - set(members.keys())}"
 
-        if shutil.which("ar"):
-            ar_out = subprocess.check_output(["ar", "t", ipk_path], text=True)
+        gnu_ar = _gnu_ar_bin()
+        if gnu_ar:
+            ar_out = subprocess.check_output([gnu_ar, "t", ipk_path], text=True)
             for name in expected:
                 assert name in ar_out.splitlines(), f"System ar missing {name}"
 
@@ -172,12 +188,13 @@ class TestWebOSOpenSSH(unittest.TestCase):
             with open(extracted["even.txt"], "rb") as f:
                 self.assertEqual(f.read(), b"123456")
 
-            if shutil.which("ar"):
+            gnu_ar = _gnu_ar_bin()
+            if gnu_ar:
                 sys_out = os.path.join(tmp, "sys_out")
                 os.makedirs(sys_out)
-                listing = subprocess.check_output(["ar", "t", archive], text=True).splitlines()
+                listing = subprocess.check_output([gnu_ar, "t", archive], text=True).splitlines()
                 self.assertEqual(listing, ["odd.txt", "even.txt"])
-                subprocess.run(["ar", "x", archive], cwd=sys_out, check=True)
+                subprocess.run([gnu_ar, "x", archive], cwd=sys_out, check=True)
                 with open(os.path.join(sys_out, "odd.txt"), "rb") as f:
                     self.assertEqual(f.read(), b"12345")
 
