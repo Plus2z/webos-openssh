@@ -16,9 +16,44 @@ import os
 import socket
 import sys
 import tempfile
+import urllib.parse
 from typing import Dict, List, Optional
 
 from build import extract_ar_members, safe_extract_tar
+
+
+class FeedHTTPRequestHandler(http.server.SimpleHTTPRequestHandler):
+    """HTTP handler restricted strictly to the generated feed index and top-level *.ipk files."""
+
+    _STATIC_ALLOWLIST = {"/", "/index.html", "/Packages", "/Packages.gz"}
+
+    @classmethod
+    def _is_allowed_path(cls, raw_path: str) -> bool:
+        path = urllib.parse.unquote(urllib.parse.urlsplit(raw_path).path)
+        if path in cls._STATIC_ALLOWLIST:
+            return True
+        if not path.startswith("/") or "\\" in path or ".." in path:
+            return False
+        name = path[1:]
+        if "/" in name or not name or name.startswith("."):
+            return False
+        return name.endswith(".ipk")
+
+    def do_GET(self) -> None:
+        if not self._is_allowed_path(self.path):
+            self.send_error(404, "Not Found")
+            return
+        super().do_GET()
+
+    def do_HEAD(self) -> None:
+        if not self._is_allowed_path(self.path):
+            self.send_error(404, "Not Found")
+            return
+        super().do_HEAD()
+
+    def list_directory(self, path):  # noqa: ARG002
+        self.send_error(403, "Forbidden")
+        return None
 
 
 def detect_lan_ip() -> str:
@@ -228,7 +263,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     print("=" * 68)
     print("Press Ctrl+C to stop.")
 
-    handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=args.dir)
+    handler = functools.partial(FeedHTTPRequestHandler, directory=args.dir)
     httpd = http.server.ThreadingHTTPServer((args.bind, args.port), handler)
     try:
         httpd.serve_forever()

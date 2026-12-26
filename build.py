@@ -9,9 +9,12 @@ and verifies their SHA-256 digests before extraction.
 import argparse
 import base64
 import binascii
+import getpass
 import gzip
 import hashlib
+import json
 import os
+import re
 import secrets
 import shutil
 import string
@@ -393,6 +396,24 @@ def generate_random_password(length: int = 14) -> str:
     return "".join(secrets.choice(alphabet) for _ in range(length))
 
 
+def validate_pkg_id(pkg_id: str) -> str:
+    if not pkg_id or not re.fullmatch(r"[A-Za-z0-9._-]+", pkg_id):
+        raise ValueError(
+            f"Invalid package ID {pkg_id!r}: only ASCII letters, digits, '.', '_', and '-' are allowed"
+        )
+    if pkg_id in (".", "..") or ".." in pkg_id:
+        raise ValueError(f"Invalid package ID {pkg_id!r}")
+    return pkg_id
+
+
+def validate_pkg_version(pkg_ver: str) -> str:
+    if not pkg_ver or not re.fullmatch(r"[A-Za-z0-9.+~_-]+", pkg_ver):
+        raise ValueError(
+            f"Invalid package version {pkg_ver!r}: only ASCII letters, digits, '.', '+', '~', '_', and '-' are allowed"
+        )
+    return pkg_ver
+
+
 def build_ipk(
     *,
     output_dir: str,
@@ -411,6 +432,8 @@ def build_ipk(
     skip_verify: bool = False,
 ) -> Tuple[str, Optional[str]]:
     """Build the standalone OpenSSH IPK and return (out_ipk_path, generated_password)."""
+    pkg_id = validate_pkg_id(pkg_id)
+    pkg_ver = validate_pkg_version(pkg_ver)
     if generic and (pubkey_path or pregen_host_key or password or random_password):
         raise ValueError(
             "--generic cannot be combined with --pubkey, --password, --random-password, or --pregen-host-key"
@@ -564,16 +587,20 @@ def build_ipk(
 
         # App launcher metadata, icon, card UI
         appinfo = (
-            "{\n"
-            '    "title": "OpenSSH",\n'
-            f'    "id": "{pkg_id}",\n'
-            f'    "version": "{app_version}",\n'
-            f'    "vendor": "{vendor}",\n'
-            '    "type": "web",\n'
-            '    "main": "index.html",\n'
-            '    "icon": "icon.png",\n'
-            '    "uiRevision": 2\n'
-            "}\n"
+            json.dumps(
+                {
+                    "title": "OpenSSH",
+                    "id": pkg_id,
+                    "version": app_version,
+                    "vendor": vendor,
+                    "type": "web",
+                    "main": "index.html",
+                    "icon": "icon.png",
+                    "uiRevision": 2,
+                },
+                indent=4,
+            )
+            + "\n"
         )
         write_text_file(os.path.join(app_dir, "appinfo.json"), appinfo, 0o644)
         shutil.copyfile(icon_src, os.path.join(app_dir, "icon.png"))
@@ -597,16 +624,20 @@ def build_ipk(
         # packageinfo.json
         packages_dir = os.path.join(data_root, "usr", "palm", "packages", pkg_id)
         packageinfo = (
-            "{\n"
-            f'    "id": "{pkg_id}",\n'
-            '    "package_format_version": 2,\n'
-            '    "loc_name": "OpenSSH",\n'
-            f'    "version": "{app_version}",\n'
-            f'    "vendor": "{vendor}",\n'
-            '    "icon": "icon.png",\n'
-            f'    "app": "{pkg_id}",\n'
-            f'    "services": ["{service_id}"]\n'
-            "}\n"
+            json.dumps(
+                {
+                    "id": pkg_id,
+                    "package_format_version": 2,
+                    "loc_name": "OpenSSH",
+                    "version": app_version,
+                    "vendor": vendor,
+                    "icon": "icon.png",
+                    "app": pkg_id,
+                    "services": [service_id],
+                },
+                indent=4,
+            )
+            + "\n"
         )
         write_text_file(os.path.join(packages_dir, "packageinfo.json"), packageinfo, 0o644)
 
@@ -689,7 +720,20 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     )
     auth = parser.add_argument_group("Authentication mode (choose at least one)")
     auth.add_argument("--pubkey", help="Path to an ssh-rsa public key file to embed")
-    auth.add_argument("--password", help="Set root password and enable PasswordAuthentication")
+    auth.add_argument(
+        "--password",
+        help="Set root password and enable PasswordAuthentication (prefer --password-prompt or --password-stdin to avoid shell history)",
+    )
+    auth.add_argument(
+        "--password-prompt",
+        action="store_true",
+        help="Interactively prompt for root password without echoing (recommended over --password)",
+    )
+    auth.add_argument(
+        "--password-stdin",
+        action="store_true",
+        help="Read root password from a single line on stdin",
+    )
     auth.add_argument(
         "--random-password",
         action="store_true",
@@ -728,7 +772,23 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
 
 def main(argv: Optional[List[str]] = None) -> int:
     args = parse_args(argv)
-    if not (args.pubkey or args.password is not None or args.random_password or args.generic):
+    pw_modes = sum(
+        bool(x)
+        for x in (args.password is not None, args.password_prompt, args.password_stdin, args.random_password)
+    )
+    if pw_modes > 1:
+        print(
+            "[ERROR] Choose only one of --password, --password-prompt, --password-stdin, or --random-password.",
+            file=sys.stderr,
+        )
+        return 2
+    if args.generic and (args.pubkey or pw_modes > 0 or args.pregen_host_key):
+        print(
+            "[ERROR] --generic cannot be combined with --pubkey, password flags, or --pregen-host-key.",
+            file=sys.stderr,
+        )
+        return 2
+    if not (args.pubkey or pw_modes > 0 or args.generic):
         print(
             "ERROR: You must specify an authentication mode.\n\n"
             "Examples:\n"
@@ -739,6 +799,24 @@ def main(argv: Optional[List[str]] = None) -> int:
         )
         return 2
 
+    resolved_password = args.password
+    if args.password_prompt:
+        pw1 = getpass.getpass("Enter root password: ")
+        pw2 = getpass.getpass("Confirm root password: ")
+        if pw1 != pw2:
+            print("[ERROR] Passwords do not match.", file=sys.stderr)
+            return 1
+        if not pw1:
+            print("[ERROR] Password must not be empty.", file=sys.stderr)
+            return 1
+        resolved_password = pw1
+    elif args.password_stdin:
+        line = sys.stdin.readline().rstrip("\r\n")
+        if not line:
+            print("[ERROR] Empty password received on stdin.", file=sys.stderr)
+            return 1
+        resolved_password = line
+
     try:
         out_ipk, gen_pw = build_ipk(
             output_dir=args.output_dir,
@@ -748,7 +826,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             vendor=args.vendor,
             maintainer=args.maintainer,
             pubkey_path=args.pubkey,
-            password=args.password,
+            password=resolved_password,
             random_password=args.random_password,
             generic=args.generic,
             pregen_host_key=args.pregen_host_key,

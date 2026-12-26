@@ -51,7 +51,10 @@ python3 build.py --pubkey ~/.ssh/id_rsa_webos.pub --random-password
 
 ```bash
 python3 build.py --random-password
-# 或：python3 build.py --password 'your-strong-password'
+# 推荐（避免密码留在终端历史或进程列表中）：
+python3 build.py --password-prompt
+# 或从 stdin 读取：
+printf '%s\n' 'your-strong-password' | python3 build.py --password-stdin
 ```
 
 **通用可分发包**（不嵌入公钥、不嵌入主机私钥、不覆盖 root 密码哈希）：

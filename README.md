@@ -53,7 +53,10 @@ python3 build.py --pubkey ~/.ssh/id_rsa_webos.pub --random-password
 
 ```bash
 python3 build.py --random-password
-# or: python3 build.py --password 'your-strong-password'
+# Recommended over --password (avoids shell history / process list exposure):
+python3 build.py --password-prompt
+# Or non-interactive via stdin:
+printf '%s\n' 'your-strong-password' | python3 build.py --password-stdin
 ```
 
 **Generic redistributable build** (no pubkey, no host key, no root password hash override):
@@ -100,7 +103,9 @@ Port `222` is also enabled as an alternate listener (`-p 222`).
 | Flag | Description |
 | --- | --- |
 | `--pubkey <file>` | Embed one validated `ssh-rsa` public key (`ssh-ed25519` is rejected with an explanation) |
-| `--password <str>` | Enable `PasswordAuthentication yes` with the provided root password |
+| `--password <str>` | Enable `PasswordAuthentication yes` with the provided root password (avoid on shared systems; prefer `--password-prompt` or `--password-stdin`) |
+| `--password-prompt` | Interactively prompt for root password without echoing |
+| `--password-stdin` | Read root password from a single line on stdin |
 | `--random-password` | Generate a 14-char random root password, print it once, and enable password auth |
 | `--generic` | Build a shareable IPK with no pubkey, no host private key, and no root password override |
 | `--pregen-host-key` | Pre-generate a legacy PEM host key on the build host (personal builds only) |

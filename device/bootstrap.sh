@@ -196,7 +196,7 @@ ensure_accounts() {
         case "$cur_pw" in
             ""|"!"*|"*"*)
                 remount_root_rw
-                awk -F: -v OFS=: -v h="$ROOT_PW_HASH" '$1=="root"{$2=h} {print}' /etc/shadow > /etc/shadow.webos-ssh && \
+                (umask 077; awk -F: -v OFS=: -v h="$ROOT_PW_HASH" '$1=="root"{$2=h} {print}' /etc/shadow > /etc/shadow.webos-ssh) && \
                     mv -f /etc/shadow.webos-ssh /etc/shadow
                 chmod 600 /etc/shadow 2>/dev/null
                 log "Configured root password hash in /etc/shadow"
@@ -304,8 +304,12 @@ start_dropbear() {
     fi
     chown 0:0 "$DBK" 2>/dev/null
     chmod 600 "$DBK" 2>/dev/null
+    DB_EXTRA=""
+    if [ "$PASSWORD_AUTH" = "no" ]; then
+        DB_EXTRA="-s"
+    fi
     # IMPORTANT: invoke via 'dropbear' symlink (argv[0] = dropbear), NOT 'dropbearmulti'
-    "$RT/sbin/dropbear" -E -r "$DBK" -P "$DB_PID" -p 22 -p 222 </dev/null >> "$LOG" 2>&1 || log "WARN: dropbear failed to start"
+    "$RT/sbin/dropbear" -E $DB_EXTRA -r "$DBK" -P "$DB_PID" -p 22 -p 222 </dev/null >> "$LOG" 2>&1 || log "WARN: dropbear failed to start"
 }
 
 do_prepare() {

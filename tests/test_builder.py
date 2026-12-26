@@ -1,6 +1,9 @@
 import base64
+import functools
 import gzip
 import hashlib
+import http.client
+import http.server
 import json
 import os
 import shutil
@@ -9,6 +12,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import unittest
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -253,10 +257,13 @@ class TestWebOSOpenSSH(unittest.TestCase):
             self.assertIn("PasswordAuthentication no", info["sshd_config"])
             self.assertIn("PermitEmptyPasswords no", info["sshd_config"])
             self.assertIn("PalmSystem.stageReady", info["index_html"])
-            self.assertNotIn("192.168.0.106", info["index_html"])
+            self.assertNotRegex(info["index_html"], r"\b192\.168\.\d+\.\d+\b")
             self.assertNotIn("window.eval", info["index_html"])
             self.assertIn("status.json", info["index_html"])
             self.assertIn("iptables -D INPUT -p tcp --dport", info["prerm"])
+            self.assertIn('DB_EXTRA="-s"', info["bootstrap"])
+            self.assertIn('"$RT/sbin/dropbear" -E $DB_EXTRA', info["bootstrap"])
+            self.assertIn("(umask 077;", info["bootstrap"])
 
     def test_build_random_password_mode(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -338,6 +345,84 @@ class TestWebOSOpenSSH(unittest.TestCase):
             self.assertIn(os.path.basename(out_ipk), index_html)
             self.assertIn("/openssh.ipk", index_html)
             self.assertNotIn("preware.ipk", index_html)
+
+    def test_validate_pkg_id_and_version(self):
+        self.assertEqual(build.validate_pkg_id("io.github.plus2z.openssh"), "io.github.plus2z.openssh")
+        for bad in ("", "bad;id", "a/b", "foo bar", "../evil", "pkg$(id)"):
+            with self.assertRaises(ValueError):
+                build.validate_pkg_id(bad)
+        for bad_ver in ("", "1.0;rm", "1.0/2", "1.0 beta"):
+            with self.assertRaises(ValueError):
+                build.validate_pkg_version(bad_ver)
+
+    def test_password_stdin_cli(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            upstream = os.path.join(tmp, "upstream")
+            out_dir = os.path.join(tmp, "dist")
+            _make_synthetic_upstream_dir(upstream)
+            # Invoke build_ipk directly via patched verify? Easier: test main() error paths and CLI stdin parsing
+            proc = subprocess.run(
+                [sys.executable, os.path.join(REPO_ROOT, "build.py"), "--password-stdin", "--password", "x"],
+                input="secretpass\n",
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(proc.returncode, 2)
+            proc_empty = subprocess.run(
+                [sys.executable, os.path.join(REPO_ROOT, "build.py"), "--password-stdin"],
+                input="\n",
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(proc_empty.returncode, 1)
+            self.assertIn("Empty password", proc_empty.stderr)
+
+    def test_serve_http_allowlist(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            # Populate both allowed and disallowed files
+            for name, content in (
+                ("index.html", b"<html>ok</html>"),
+                ("Packages", b"Package: test\n"),
+                ("Packages.gz", b"\x1f\x8b\x08\x00"),
+                ("openssh.ipk", b"IPK_DATA"),
+                ("id_rsa", b"SECRET_KEY"),
+                ("notes.txt", b"PRIVATE"),
+            ):
+                with open(os.path.join(tmp, name), "wb") as f:
+                    f.write(content)
+            sub_dir = os.path.join(tmp, "sub")
+            os.makedirs(sub_dir)
+            with open(os.path.join(sub_dir, "nested.ipk"), "wb") as f:
+                f.write(b"NESTED")
+
+            class QuietHandler(serve.FeedHTTPRequestHandler):
+                def log_message(self, format, *args):  # noqa: A002
+                    pass
+
+            handler = functools.partial(QuietHandler, directory=tmp)
+            httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+            port = httpd.server_address[1]
+            thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+            thread.start()
+            try:
+                def status_for(path: str) -> int:
+                    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                    try:
+                        conn.request("GET", path)
+                        resp = conn.getresponse()
+                        resp.read()
+                        return resp.status
+                    finally:
+                        conn.close()
+
+                for allowed in ("/", "/index.html", "/Packages", "/Packages.gz", "/openssh.ipk"):
+                    self.assertEqual(status_for(allowed), 200, f"Expected 200 for {allowed}")
+                for blocked in ("/id_rsa", "/notes.txt", "/../build.py", "/sub/nested.ipk", "/%2e%2e/build.py", "/.hidden.ipk"):
+                    self.assertEqual(status_for(blocked), 404, f"Expected 404 for {blocked}")
+            finally:
+                httpd.shutdown()
+                httpd.server_close()
+                thread.join(timeout=5)
 
     def test_connect_sh_dry_run(self):
         script = os.path.join(REPO_ROOT, "connect.sh")
