@@ -1,0 +1,18 @@
+#!/bin/sh
+APPID="@@APPID@@"
+ROOT_WAS_RO=0
+if [ -z "$IPKG_OFFLINE_ROOT" ]; then
+    IPKG_OFFLINE_ROOT=/media/cryptofs/apps
+fi
+for c in "/media/cryptofs/apps/usr/palm/applications/$APPID" \
+         "${IPKG_OFFLINE_ROOT}/usr/palm/applications/$APPID" \
+         "/usr/palm/applications/$APPID" \
+         "/media/internal/usr/palm/applications/$APPID" \
+         "/var/usr/palm/applications/$APPID"; do
+    if [ -f "$c/bootstrap.sh" ]; then
+        /bin/sh "$c/bootstrap.sh" postinst </dev/null >/dev/null 2>&1
+        break
+    fi
+done
+/usr/bin/luna-send -n 1 palm://com.palm.applicationManager/rescan '{}' >/dev/null 2>&1 || true
+exit 0

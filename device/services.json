@@ -1,0 +1,15 @@
+{
+    "id": "@@SERVICE_ID@@",
+    "description": "OpenSSH control service for webOS",
+    "services": [
+        {
+            "name": "@@SERVICE_ID@@",
+            "description": "Start, stop and query the OpenSSH daemon",
+            "commands": [
+                { "name": "start",  "assistant": "StartAssistant",  "public": true },
+                { "name": "stop",   "assistant": "StopAssistant",   "public": true },
+                { "name": "status", "assistant": "StatusAssistant", "public": true }
+            ]
+        }
+    ]
+}

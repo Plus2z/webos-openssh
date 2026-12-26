@@ -1,0 +1,49 @@
+#!/bin/sh
+APPID="@@APPID@@"
+ROOT_WAS_RO=0
+if [ -z "$IPKG_OFFLINE_ROOT" ]; then
+    IPKG_OFFLINE_ROOT=/media/cryptofs/apps
+fi
+
+/sbin/stop "$APPID" >/dev/null 2>&1 || true
+for c in "/media/cryptofs/apps/usr/palm/applications/$APPID" \
+         "${IPKG_OFFLINE_ROOT}/usr/palm/applications/$APPID" \
+         "/usr/palm/applications/$APPID" \
+         "/media/internal/usr/palm/applications/$APPID"; do
+    if [ -f "$c/bootstrap.sh" ]; then
+        /bin/sh "$c/bootstrap.sh" stop --all </dev/null >/dev/null 2>&1
+        break
+    fi
+done
+
+# Remove iptables rules added for ports 22 & 222
+for p in 22 222; do
+    while /usr/sbin/iptables -D INPUT -p tcp --dport "$p" -j ACCEPT 2>/dev/null; do :; done
+done
+
+# Check if rootfs is currently read-only before removing any /etc files
+opts="$(awk '$2=="/"{print $4; exit}' /proc/mounts 2>/dev/null)"
+case ",$opts," in
+    *,ro,*)
+        if [ -f "/etc/event.d/$APPID" ] || [ -f "/etc/profile.d/$APPID" ]; then
+            mount -o remount,rw / 2>/dev/null && ROOT_WAS_RO=1
+        fi
+        ;;
+esac
+
+rm -f "/var/palm/event.d/$APPID" "/var/opt/openssh-bootstrap.sh" "/var/opt/.openssh_stopped" 2>/dev/null
+rm -f "/etc/event.d/$APPID" "/etc/profile.d/$APPID" 2>/dev/null
+rm -f "/var/palm/system-services/${APPID}.service.service" \
+      "/var/palm/ls2/services/prv/${APPID}.service.service" \
+      "/var/palm/ls2/services/pub/${APPID}.service.service" 2>/dev/null
+rm -f /media/internal/openssh-bootstrap.log \
+      /media/internal/openssh-status.txt \
+      /media/internal/.openssh-cmd 2>/dev/null
+
+if [ "$ROOT_WAS_RO" -eq 1 ]; then
+    sync 2>/dev/null || true
+    mount -o remount,ro / 2>/dev/null || true
+fi
+
+/usr/bin/luna-send -n 1 palm://com.palm.applicationManager/rescan '{}' >/dev/null 2>&1 || true
+exit 0

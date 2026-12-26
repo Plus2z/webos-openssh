@@ -1,0 +1,30 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run unit tests
+        run: python3 -m unittest discover -s tests -v
+      - name: Syntax-check connect.sh
+        run: bash -n connect.sh
+      - name: Smoke-test connect.sh dry-run
+        run: |
+          chmod +x connect.sh
+          ./connect.sh --dry-run ssh root@192.0.2.10
+          ./connect.sh --dry-run put root@192.0.2.10 README.md /tmp/
+          ./connect.sh --dry-run get root@192.0.2.10 /tmp/a.txt .
+          ./connect.sh --dry-run sftp root@192.0.2.10

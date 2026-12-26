@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="height=device-height, width=device-width, initial-scale=1.0, user-scalable=no">
+<title>OpenSSH</title>
+<style>
+body { font-family: Prelude, sans-serif; background: #121317; color: #fff; margin: 0; padding: 10px; }
+h2 { margin: 2px 0 6px 0; font-size: 18px; text-align: center; }
+#badge { display: block; text-align: center; background: #d68910; color: #fff; padding: 6px; border-radius: 10px; font-size: 14px; font-weight: bold; margin: 6px 0; }
+#badge.ok { background: #28a745; }
+#badge.bad { background: #c0392b; }
+#badge.busy { background: #d68910; }
+.row { margin: 8px 0; text-align: center; }
+.btn { display: inline-block; background: #2d6cdf; color: #fff; padding: 8px 12px; margin: 2px; border-radius: 8px; font-size: 13px; font-weight: bold; }
+.btn.red { background: #8e2b2b; }
+.btn.gray { background: #444; }
+#info { background: #1f2229; border: 1px solid #323744; border-radius: 8px; padding: 8px; font-size: 12px; line-height: 1.5; }
+#info b { color: #4da3ff; }
+#out { background: #0b0c0f; border: 1px solid #323744; border-radius: 8px; padding: 6px; font-size: 10px; white-space: pre-wrap; word-wrap: break-word; color: #9fdf9f; margin-top: 8px; }
+</style>
+</head>
+<body>
+<h2>OpenSSH for webOS (@@PKG_VER@@)</h2>
+<div id="badge" class="busy">Checking SSH status...</div>
+<div class="row">
+  <span class="btn" onclick="doAction('start')">Start / Restart</span>
+  <span class="btn red" onclick="doAction('stop')">Stop</span>
+  <span class="btn gray" onclick="doAction('status')">Refresh</span>
+</div>
+<div id="info">
+  <div><b>Wi-Fi IP:</b> <span id="ip">-</span></div>
+  <div><b>Ports:</b> 22 (<span id="p22">-</span>) / 222 (<span id="p222">-</span>)</div>
+  <div><b>Daemon:</b> <span id="daemon">-</span> &nbsp; <b>User:</b> root</div>
+  <div><b>Auth:</b> <span id="auth">@@AUTH_SUMMARY@@</span></div>
+</div>
+<div id="out">Checking status...</div>
+<script type="text/javascript">
+var stageIsReady = false;
+function markStageReady() {
+    if (stageIsReady) { return; }
+    stageIsReady = true;
+    try { if (window.PalmSystem && PalmSystem.stageReady) { PalmSystem.stageReady(); } } catch (e) {}
+}
+markStageReady();
+
+var activeBridges = {};
+
+function el(id) { return document.getElementById(id); }
+function esc(s) {
+    return String(s)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+}
+function field(text, key) {
+    var m = new RegExp("^" + key + "=(.*)$", "m").exec(text);
+    return m ? m[1] : "";
+}
+function setBadge(cls, text) {
+    var b = el("badge");
+    b.className = cls;
+    b.innerHTML = esc(text);
+}
+
+function getBridge(slot) {
+    if (activeBridges[slot]) {
+        try { activeBridges[slot].cancel(); } catch (e) {}
+        activeBridges[slot] = null;
+    }
+    var b = new PalmServiceBridge();
+    activeBridges[slot] = b;
+    return b;
+}
+
+function renderSnapshotObj(s, extraNote) {
+    if (!s) {
+        if (extraNote) { el("out").innerHTML = esc(extraNote); }
+        return;
+    }
+    if (s.wifiIp) { el("ip").innerHTML = esc(s.wifiIp); }
+    if (s.port22) { el("p22").innerHTML = esc(s.port22); }
+    if (s.port222) { el("p222").innerHTML = esc(s.port222); }
+    if (s.daemon) { el("daemon").innerHTML = esc(s.daemon); }
+    if (s.auth) { el("auth").innerHTML = esc(s.auth); }
+    var logText = s.log || "";
+    if (extraNote) { logText = logText ? (logText + "\n" + extraNote) : extraNote; }
+    if (logText) { el("out").innerHTML = esc(logText); }
+    if (s.state === "running") {
+        setBadge("ok", "SSH Running (Port 22 & 222)");
+    } else if (s.state === "stopped") {
+        setBadge("bad", "SSH Stopped");
+    } else {
+        setBadge("busy", "Status Unknown");
+    }
+}
+
+function queryWifiIp() {
+    if (typeof PalmServiceBridge === "undefined") { return; }
+    try {
+        var b = getBridge("wifi");
+        b.onservicecallback = function (msg) {
+            try {
+                var r = JSON.parse(msg);
+                if (r && r.wifi && r.wifi.ipAddress) {
+                    el("ip").innerHTML = esc(r.wifi.ipAddress);
+                }
+            } catch (e) {}
+        };
+        b.call("palm://com.palm.connectionmanager/getstatus", "{}");
+    } catch (e) {}
+}
+
+function reloadSnapshotJson(cb, extraNote) {
+    try {
+        var xhr = new XMLHttpRequest();
+        xhr.open("GET", "status.json", true);
+        xhr.onreadystatechange = function () {
+            if (xhr.readyState === 4) {
+                var parsed = null;
+                if (xhr.responseText) {
+                    try { parsed = JSON.parse(xhr.responseText); } catch (e) { parsed = null; }
+                }
+                renderSnapshotObj(parsed, extraNote);
+                if (cb) { cb(parsed); }
+            }
+        };
+        xhr.send(null);
+        return;
+    } catch (e) {}
+    if (cb) { cb(null); }
+}
+
+function callService(method, cb) {
+    if (typeof PalmServiceBridge === "undefined") {
+        reloadSnapshotJson(function () { cb(null); });
+        return;
+    }
+    var bridge = getBridge("ssh");
+    bridge.onservicecallback = function (msg) {
+        var r;
+        try { r = JSON.parse(msg); } catch (e) { r = { output: String(msg) }; }
+        cb(r);
+    };
+    bridge.call("palm://@@SERVICE_ID@@/" + method, "{}");
+}
+
+function render(method, r) {
+    if (!r || r.returnValue === false || (!r.output && r.errorText)) {
+        var note = (r && r.errorText) ? ("[Service note: " + r.errorText + "]") : "";
+        reloadSnapshotJson(null, note);
+        queryWifiIp();
+        return;
+    }
+    var text = r.output || "";
+    el("out").innerHTML = esc(text);
+    var state = field(text, "SSHD_STATE");
+    var wip = field(text, "WIFI_IP");
+    var auth = field(text, "AUTH");
+    if (wip) { el("ip").innerHTML = esc(wip); }
+    if (auth) { el("auth").innerHTML = esc(auth); }
+    el("p22").innerHTML = esc(field(text, "PORT_22") || "-");
+    el("p222").innerHTML = esc(field(text, "PORT_222") || "-");
+    el("daemon").innerHTML = esc(field(text, "DAEMON") || "-");
+    if (state === "running") {
+        setBadge("ok", "SSH Running (Port 22 & 222)");
+    } else if (state === "stopped") {
+        setBadge("bad", "SSH Stopped");
+    } else {
+        reloadSnapshotJson();
+    }
+}
+
+function doAction(method) {
+    setBadge("busy", method === "start" ? "Starting SSH..." : (method === "stop" ? "Stopping SSH..." : "Refreshing..."));
+    queryWifiIp();
+    callService(method, function (r) { render(method, r); });
+}
+
+window.onload = function () {
+    markStageReady();
+    reloadSnapshotJson();
+    queryWifiIp();
+    doAction("status");
+};
+</script>
+</body>
+</html>

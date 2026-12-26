@@ -1,0 +1,22 @@
+# Build outputs & upstream binary cache
+.cache/
+dist/
+*.ipk
+Packages
+Packages.gz
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+
+# Keys & sensitive files
+*.key
+*.pem
+id_rsa*
+id_ed25519*
+
+# OS junk
+.DS_Store
+Thumbs.db
