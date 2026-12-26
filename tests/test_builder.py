@@ -135,6 +135,8 @@ def _inspect_built_ipk(ipk_path: str) -> dict:
             bootstrap = f.read()
         with open(os.path.join(app_dir, "index.html"), "r", encoding="utf-8") as f:
             index_html = f.read()
+        with open(os.path.join(data_dir, "usr", "palm", "services", f"{build.DEFAULT_PKG_ID}.service", "service.js"), "r", encoding="utf-8") as f:
+            service_js = f.read()
         with open(os.path.join(app_dir, "opt", "etc", "openssh", "sshd_config"), "r", encoding="utf-8") as f:
             sshd_config = f.read()
         with open(pkginfo_path, "r", encoding="utf-8") as f:
@@ -154,6 +156,7 @@ def _inspect_built_ipk(ipk_path: str) -> dict:
             "members": set(members.keys()),
             "bootstrap": bootstrap,
             "index_html": index_html,
+            "service_js": service_js,
             "sshd_config": sshd_config,
             "pkginfo": pkginfo,
             "postinst": postinst,
@@ -278,6 +281,12 @@ class TestWebOSOpenSSH(unittest.TestCase):
             self.assertNotIn("window.eval", info["index_html"])
             self.assertIn("status.json", info["index_html"])
             self.assertIn("iptables -D INPUT -p tcp --dport", info["prerm"])
+            self.assertIn('/var/palm/ls2/roles/pub/${SVC_ID}.json', info["bootstrap"])
+            self.assertIn('/var/palm/ls2/roles/prv/${SVC_ID}.json', info["bootstrap"])
+            self.assertIn('"inbound": ["${APPID}*"]', info["bootstrap"])
+            self.assertIn('/var/palm/ls2/roles/pub/${APPID}.service.json', info["prerm"])
+            self.assertIn('/var/palm/ls2/roles/prv/${APPID}.service.json', info["prerm"])
+            self.assertIn("/media/internal/openssh-status.txt", info["service_js"])
             self.assertIn('DB_EXTRA="-s"', info["bootstrap"])
             self.assertIn('"$RT/sbin/dropbear" -E $DB_EXTRA', info["bootstrap"])
             self.assertIn("(umask 077;", info["bootstrap"])

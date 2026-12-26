@@ -282,16 +282,49 @@ register_ls2_service() {
     done
     [ -n "$SVC_DIR" ] || return 0
     rm -f "/var/palm/ls2/services/prv/${SVC_ID}.service" "/var/palm/ls2/services/pub/${SVC_ID}.service" 2>/dev/null
+    mkdir -p /var/palm/ls2/roles/pub /var/palm/ls2/roles/prv 2>/dev/null
+    cat > "/var/palm/ls2/roles/pub/${SVC_ID}.json" <<EOF
+{
+    "role": {
+        "exeName": "js",
+        "type": "regular",
+        "allowedNames": ["${SVC_ID}"]
+    },
+    "permissions": [
+        {
+            "service": "${SVC_ID}",
+            "inbound": ["${APPID}*"],
+            "outbound": ["*"]
+        }
+    ]
+}
+EOF
+    cat > "/var/palm/ls2/roles/prv/${SVC_ID}.json" <<EOF
+{
+    "role": {
+        "exeName": "js",
+        "type": "regular",
+        "allowedNames": ["${SVC_ID}"]
+    },
+    "permissions": [
+        {
+            "service": "${SVC_ID}",
+            "inbound": ["*"],
+            "outbound": []
+        }
+    ]
+}
+EOF
+    chmod 644 "/var/palm/ls2/roles/pub/${SVC_ID}.json" "/var/palm/ls2/roles/prv/${SVC_ID}.json" 2>/dev/null
     if [ -x /usr/bin/run-js-service ]; then
         mkdir -p /var/palm/system-services 2>/dev/null
-        if [ ! -f "/var/palm/system-services/${SVC_ID}.service" ]; then
-            cat > "/var/palm/system-services/${SVC_ID}.service" <<EOF
+        cat > "/var/palm/system-services/${SVC_ID}.service" <<EOF
 [D-BUS Service]
 Name=${SVC_ID}
 Exec=/usr/bin/run-js-service -n ${SVC_DIR}
 Type=dynamic
 EOF
-        fi
+        chmod 644 "/var/palm/system-services/${SVC_ID}.service" 2>/dev/null
         /usr/bin/ls-control scan-services >/dev/null 2>&1 || true
     fi
 }

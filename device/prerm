@@ -35,7 +35,9 @@ rm -f "/var/palm/event.d/$APPID" "/var/opt/openssh-bootstrap.sh" "/var/opt/.open
 rm -f "/etc/event.d/$APPID" "/etc/profile.d/$APPID" 2>/dev/null
 rm -f "/var/palm/system-services/${APPID}.service.service" \
       "/var/palm/ls2/services/prv/${APPID}.service.service" \
-      "/var/palm/ls2/services/pub/${APPID}.service.service" 2>/dev/null
+      "/var/palm/ls2/services/pub/${APPID}.service.service" \
+      "/var/palm/ls2/roles/pub/${APPID}.service.json" \
+      "/var/palm/ls2/roles/prv/${APPID}.service.json" 2>/dev/null
 rm -f /media/internal/openssh-bootstrap.log \
       /media/internal/openssh-status.txt \
       /media/internal/.openssh-cmd 2>/dev/null
@@ -45,5 +47,6 @@ if [ "$ROOT_WAS_RO" -eq 1 ]; then
     mount -o remount,ro / 2>/dev/null || true
 fi
 
+/usr/bin/ls-control scan-services >/dev/null 2>&1 || true
 /usr/bin/luna-send -n 1 palm://com.palm.applicationManager/rescan '{}' >/dev/null 2>&1 || true
 exit 0
