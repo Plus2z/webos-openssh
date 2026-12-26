@@ -293,8 +293,8 @@ register_ls2_service() {
     "permissions": [
         {
             "service": "${SVC_ID}",
-            "inbound": ["${APPID}*"],
-            "outbound": ["*"]
+            "inbound": ["*"],
+            "outbound": ["com.palm.activitymanager"]
         }
     ]
 }
